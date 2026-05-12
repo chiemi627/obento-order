@@ -39,11 +39,6 @@ app.use(passport.session());
 
 app.use((req, res, next) => {
   const adminMembers = process.env['ADMIN_MEMBERS'] || '';
-  if (req.user) {
-    console.log('[DEBUG] user mail:', req.user._json.mail);
-    console.log('[DEBUG] user userPrincipalName:', req.user._json.userPrincipalName);
-    console.log('[DEBUG] user emails:', JSON.stringify(req.user.emails));
-  }
   const mail = req.user && (req.user._json.mail || req.user._json.userPrincipalName);
   res.locals.admin = mail ? adminMembers.includes(mail) : false;
   next();
@@ -81,9 +76,6 @@ app.get('/login', (req, res) => {
   res.render('login.ejs', { user: req.user });
 })
 
-app.get('/debug/profile', ensureAuthenticated, (req, res) => {
-  res.json(req.user);
-});
 
 app.get('/logout',
   (req, res) => {
