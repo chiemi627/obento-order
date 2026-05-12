@@ -37,6 +37,13 @@ app.use(session({
 app.use(passport.initialize());
 app.use(passport.session());
 
+app.use((req, res, next) => {
+  const adminMembers = process.env['ADMIN_MEMBERS'] || '';
+  const mail = req.user && (req.user._json.mail || req.user._json.userPrincipalName);
+  res.locals.admin = mail ? adminMembers.includes(mail) : false;
+  next();
+});
+
 passport.serializeUser((user, done) => {
   done(null, user);
 });
@@ -91,7 +98,6 @@ app.get('/', async (req, res) => {
     const result = await client.query(query_menu);
     res.render("index.ejs", {
       user: req.user,
-      admin: req.user && process.env['ADMIN_MEMBERS'].includes(req.user._json.mail),
       results: result.rows
     });
   } catch (err) {
@@ -219,7 +225,7 @@ app.get('/orderlist', ensureAuthenticated, async (req, res) => {
 });
 
 app.get('/admin/updatemenu', ensureAuthenticated, (req, res) => {
-  if (process.env['ADMIN_MEMBERS'].includes(req.user._json.mail)) {
+  if (res.locals.admin) {
     res.render("updatemenu.ejs", { user: req.user });
   } else {
     res.redirect(req.baseUrl + '/');
@@ -238,7 +244,7 @@ app.get('/admin/updatemenu', ensureAuthenticated, (req, res) => {
 // });
 
 app.get('/admin/showorders', ensureAuthenticated, async (req, res) => {
-  if (process.env['ADMIN_MEMBERS'].includes(req.user._json.mail)) {
+  if (res.locals.admin) {
     try {
       const today = get_datestr(date_jpn(new Date()));
       const query = "select o.id as order_id,o.order_date,o.user_name,m.name,o.number from obento_order o join menu m on o.obento_id = m.id where o.order_date >= $1 and o.number > 0 order by order_date";
