@@ -81,6 +81,10 @@ app.get('/login', (req, res) => {
   res.render('login.ejs', { user: req.user });
 })
 
+app.get('/debug/profile', ensureAuthenticated, (req, res) => {
+  res.json(req.user);
+});
+
 app.get('/logout',
   (req, res) => {
     req.logout((err) => {
