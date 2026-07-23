@@ -1,9 +1,31 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
 const request = require('request');
+const line = require('@line/bot-sdk');
 const app = express();
 
 const { date_jpn, dbget, get_datestr, nextorderday } = require('./utilities');
+
+const lineConfig = {
+  channelAccessToken: process.env['LINE_CHANNEL_ACCESS_TOKEN'] || '',
+  channelSecret: process.env['LINE_CHANNEL_SECRET'] || '',
+};
+const lineClient = new line.messagingApi.MessagingApiClient({ channelAccessToken: lineConfig.channelAccessToken });
+
+// LINE Webhookはsignature検証のためraw bodyが必要なので先に定義
+app.post('/line/webhook', line.middleware(lineConfig), async (req, res) => {
+  res.status(200).end();
+  for (const event of req.body.events) {
+    if (event.type === 'message' && event.source.userId) {
+      const userId = event.source.userId;
+      // User IDをオーナーに返信する（初回設定時の確認用）
+      await lineClient.replyMessage({
+        replyToken: event.replyToken,
+        messages: [{ type: 'text', text: `あなたのUser IDは:\n${userId}\n\nこの値をシステム管理者にお伝えください。` }]
+      });
+    }
+  }
+});
 
 const bodyParser = require("body-parser");
 app.set("view_engine", "ejs");
@@ -321,39 +343,28 @@ app.post('/sendorders', async (req, res) => {
 
       const client = await pool.connect();
       try {
-
         const result = await client.query(query, [orderDate]);
         const rows = result.rows || [];
 
-        const message = [`${get_datestr(date)}の注文は以下の通りです。<br/>`];
+        const messageLines = [`${orderDate}の注文は以下の通りです。`];
         for (let row of rows) {
-          message.push(`${row.name}${row.number}個（${row.details}）`);
+          messageLines.push(`${row.name} ${row.number}個（${row.details}）`);
         }
-        var options = {
-          uri: process.env['IFTTT_URL'] + process.env['IFTTT_TOKEN'],
-          headers: {
-            "Content-type": "application/json",
-          },
-          json: {
-            "value1": message.join("\n")
-          }
-        }
-        request.post(options, (error, ifttt_res, body) => {
-          if (error) {
-            console.log(error);
-            res.status(500).send('IFTTTへの送信中にエラーが発生しました');
-          }
-          else {
-            res.send(message.join("<br/>"));
-          }
+        const messageText = messageLines.join('\n');
+
+        await lineClient.pushMessage({
+          to: process.env['LINE_USER_ID'],
+          messages: [{ type: 'text', text: messageText }]
         });
+
+        res.send(messageLines.join('<br/>'));
       } finally {
         client.release();
       }
     }
     catch (err) {
       console.log(err);
-      res.status(500).send('IFTTTへの送信中にエラーが発生しました');
+      res.status(500).send('LINE送信中にエラーが発生しました');
     }
   }
 });
