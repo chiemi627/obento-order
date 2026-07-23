@@ -12,18 +12,22 @@ const lineConfig = {
 };
 const lineClient = new line.messagingApi.MessagingApiClient({ channelAccessToken: lineConfig.channelAccessToken });
 
-// LINE Webhookはsignature検証のためraw bodyが必要なので先に定義
-app.post('/line/webhook', line.middleware(lineConfig), async (req, res) => {
+// LINE Webhook
+app.post('/line/webhook', express.json(), async (req, res) => {
   res.status(200).end();
-  for (const event of req.body.events) {
-    if (event.type === 'message' && event.source.userId) {
-      const userId = event.source.userId;
-      // User IDをオーナーに返信する（初回設定時の確認用）
-      await lineClient.replyMessage({
-        replyToken: event.replyToken,
-        messages: [{ type: 'text', text: `あなたのUser IDは:\n${userId}\n\nこの値をシステム管理者にお伝えください。` }]
-      });
+  try {
+    const events = req.body.events || [];
+    for (const event of events) {
+      if (event.type === 'message' && event.source && event.source.userId) {
+        const userId = event.source.userId;
+        await lineClient.replyMessage({
+          replyToken: event.replyToken,
+          messages: [{ type: 'text', text: `あなたのUser IDは:\n${userId}\n\nこの値をシステム管理者にお伝えください。` }]
+        });
+      }
     }
+  } catch (err) {
+    console.error('LINE webhook error:', err);
   }
 });
 
