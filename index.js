@@ -46,6 +46,39 @@ const pool = new Pool({
   }
 });
 
+// LINE送信ログテーブルを起動時に作成
+pool.query(`
+  CREATE TABLE IF NOT EXISTS line_send_log (
+    id SERIAL PRIMARY KEY,
+    sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    message TEXT,
+    status TEXT,
+    error_message TEXT
+  )
+`).catch(err => console.error('line_send_log table error:', err));
+
+async function sendLineMessage(messageText) {
+  const client = await pool.connect();
+  try {
+    await lineClient.pushMessage({
+      to: process.env['LINE_USER_ID'],
+      messages: [{ type: 'text', text: messageText }]
+    });
+    await client.query(
+      'INSERT INTO line_send_log (message, status) VALUES ($1, $2)',
+      [messageText, '成功']
+    );
+  } catch (err) {
+    await client.query(
+      'INSERT INTO line_send_log (message, status, error_message) VALUES ($1, $2, $3)',
+      [messageText, '失敗', err.message]
+    ).catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 const sgMail = require('@sendgrid/mail');
 sgMail.setApiKey(process.env['SENDGRID_API_KEY']);
 
@@ -349,10 +382,7 @@ app.post('/admin/testline', ensureAuthenticated, async (req, res) => {
         messageLines.push(`${row.name} ${row.number}個（${row.details}）`);
       }
       const messageText = messageLines.join('\n');
-      await lineClient.pushMessage({
-        to: process.env['LINE_USER_ID'],
-        messages: [{ type: 'text', text: messageText }]
-      });
+      await sendLineMessage(messageText);
       res.send('送信しました：<br/>' + messageLines.join('<br/>'));
     } finally {
       client.release();
@@ -360,6 +390,19 @@ app.post('/admin/testline', ensureAuthenticated, async (req, res) => {
   } catch (err) {
     console.log(err);
     res.status(500).send('LINE送信中にエラーが発生しました：' + err.message);
+  }
+});
+
+app.get('/admin/linelog', ensureAuthenticated, async (req, res) => {
+  if (!res.locals.admin) return res.status(403).send('権限がありません');
+  const client = await pool.connect();
+  try {
+    const result = await client.query(
+      'SELECT sent_at, status, error_message, message FROM line_send_log ORDER BY sent_at DESC LIMIT 30'
+    );
+    res.render('linelog.ejs', { user: req.user, logs: result.rows });
+  } finally {
+    client.release();
   }
 });
 
@@ -391,10 +434,7 @@ app.post('/sendorders', async (req, res) => {
         }
         const messageText = messageLines.join('\n');
 
-        await lineClient.pushMessage({
-          to: process.env['LINE_USER_ID'],
-          messages: [{ type: 'text', text: messageText }]
-        });
+        await sendLineMessage(messageText);
 
         res.send(messageLines.join('<br/>'));
       } finally {

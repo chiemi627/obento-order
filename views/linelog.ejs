@@ -1,0 +1,29 @@
+<%- include('head.ejs'); %>
+<body>
+<%- include('header.ejs'); %>
+<div class="container">
+  <h1>LINE送信履歴</h1>
+  <a href="/admin/updatemenu" class="btn btn-secondary btn-sm mb-3">← メニュー更新に戻る</a>
+  <table class="table table-bordered">
+    <thead>
+      <tr>
+        <th>送信日時</th>
+        <th>状態</th>
+        <th>内容</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (logs.length === 0) { %>
+        <tr><td colspan="3" class="text-center">送信履歴がありません</td></tr>
+      <% } %>
+      <% for (let log of logs) { %>
+        <tr class="<%= log.status === '成功' ? '' : 'table-danger' %>">
+          <td style="white-space:nowrap"><%= new Date(log.sent_at).toLocaleString('ja-JP') %></td>
+          <td><%= log.status %><% if (log.error_message) { %><br/><small class="text-danger"><%= log.error_message %></small><% } %></td>
+          <td style="white-space:pre-wrap"><%= log.message %></td>
+        </tr>
+      <% } %>
+    </tbody>
+  </table>
+</div>
+</body>
