@@ -21,6 +21,28 @@
 </ul>  
 <input type="submit" value="更新する">
 </form>
+
+<hr/>
+<h2>LINEテスト送信</h2>
+<p>明日分の注文をLINEに今すぐ送信します。</p>
+<button id="testLineBtn" class="btn btn-secondary" onclick="sendTestLine()">LINEにテスト送信</button>
+<div id="testLineResult" style="margin-top:10px;"></div>
+<script>
+function sendTestLine() {
+  document.getElementById('testLineBtn').disabled = true;
+  document.getElementById('testLineResult').innerText = '送信中...';
+  fetch('/admin/testline', { method: 'POST' })
+    .then(res => res.text())
+    .then(text => {
+      document.getElementById('testLineResult').innerHTML = text;
+      document.getElementById('testLineBtn').disabled = false;
+    })
+    .catch(err => {
+      document.getElementById('testLineResult').innerText = 'エラー: ' + err;
+      document.getElementById('testLineBtn').disabled = false;
+    });
+}
+</script>
 <script>
 
   $('#start_date').datepicker({

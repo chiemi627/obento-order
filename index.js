@@ -328,6 +328,41 @@ app.post('/admin/update', ensureAuthenticated, async (req, res) => {
   }
 });
 
+app.post('/admin/testline', ensureAuthenticated, async (req, res) => {
+  if (!res.locals.admin) return res.status(403).send('権限がありません');
+  try {
+    let date = date_jpn(new Date());
+    date.setDate(date.getDate() + 1);
+    const orderDate = get_datestr(date);
+    const client = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT m.name, SUM(o.number) as number, STRING_AGG(o.user_name || '(' || o.number || o.option || ')', ', ') as details
+         FROM obento_order o JOIN menu m ON o.obento_id = m.id
+         WHERE o.order_date = $1 AND o.number > 0
+         GROUP BY o.obento_id, m.name`,
+        [orderDate]
+      );
+      const rows = result.rows || [];
+      const messageLines = [`${orderDate}の注文は以下の通りです。`];
+      for (let row of rows) {
+        messageLines.push(`${row.name} ${row.number}個（${row.details}）`);
+      }
+      const messageText = messageLines.join('\n');
+      await lineClient.pushMessage({
+        to: process.env['LINE_USER_ID'],
+        messages: [{ type: 'text', text: messageText }]
+      });
+      res.send('送信しました：<br/>' + messageLines.join('<br/>'));
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.log(err);
+    res.status(500).send('LINE送信中にエラーが発生しました：' + err.message);
+  }
+});
+
 app.post('/sendorders', async (req, res) => {
   if (req.body.token == process.env['ADMIN_TOKEN']) {
     try {
