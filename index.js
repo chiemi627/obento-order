@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
 const request = require('request');
+const nodemailer = require('nodemailer');
 const line = require('@line/bot-sdk');
 const app = express();
 
@@ -79,8 +80,13 @@ async function sendLineMessage(messageText) {
   }
 }
 
-const sgMail = require('@sendgrid/mail');
-sgMail.setApiKey(process.env['SENDGRID_API_KEY']);
+const transporter = nodemailer.createTransport({
+  service: 'gmail',
+  auth: {
+    user: process.env.GMAIL_USER,
+    pass: process.env.GMAIL_APP_PASSWORD,
+  },
+});
 
 const passport = require('passport');
 const session = require('express-session');
@@ -460,7 +466,10 @@ app.listen(3000, () => {
 function send_confirmation_mail(row) {
   const message = {
     to: row.email,
-    from: 'chiemi@a.tsukuba-tech.ac.jp',
+    from: {
+      name: 'お弁当注文',
+      address: process.env.GMAIL_USER,
+    },
     subject: `お弁当注文（${row.order_date}）`,
     text: `
 お弁当のご予約内容は以下の通りです。
@@ -478,7 +487,8 @@ function send_confirmation_mail(row) {
 ご理解の程よろしくお願いいたします。
 `
   }
-  sgMail.send(message)
+  Promise.resolve()
+    .then(() => transporter.sendMail(message))
     .then(() => { console.log("Email sent"); })
     .catch(err => {
       console.error(`Failed to send confirmation email for order ${row.id} on ${row.order_date}: ${err.message}`);
