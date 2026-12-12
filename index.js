@@ -215,8 +215,11 @@ app.post('/order', async function(req, res) {
     res.render("ordered.ejs", { user: req.user, result: orderData });
 
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     console.log(err);
     res.status(500).send('サーバーエラーが発生しました');
+  } finally {
+    client.release();
   }
 });
 
@@ -475,5 +478,9 @@ function send_confirmation_mail(row) {
 ご理解の程よろしくお願いいたします。
 `
   }
-  sgMail.send(message).then(() => { console.log("Email sent") });
+  sgMail.send(message)
+    .then(() => { console.log("Email sent"); })
+    .catch(err => {
+      console.error(`Failed to send confirmation email for order ${row.id} on ${row.order_date}: ${err.message}`);
+    });
 }
