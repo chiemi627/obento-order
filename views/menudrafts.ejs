@@ -1,0 +1,46 @@
+<%- include('head.ejs'); %>
+<body>
+<%- include('header.ejs'); %>
+<main class="container my-4">
+  <h1>メニュー下書き一覧</h1>
+  <a href="/admin/updatemenu" class="btn btn-outline-secondary mb-3">メニュー更新に戻る</a>
+
+  <% if (typeof query !== 'undefined' && query.registered) { %>
+    <div class="alert alert-success">メニューを登録しました。</div>
+  <% } %>
+  <% if (typeof query !== 'undefined' && query.discarded) { %>
+    <div class="alert alert-info">下書きを破棄しました。</div>
+  <% } %>
+
+  <% if (!drafts.length) { %>
+    <p>下書きはありません。</p>
+  <% } else { %>
+    <div class="table-responsive">
+      <table class="table table-bordered align-middle">
+        <thead>
+          <tr>
+            <th>作成日時</th>
+            <th>ファイル</th>
+            <th>取込元</th>
+            <th>対象期間</th>
+            <th>状態</th>
+            <th>確認</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% for (const draft of drafts) { %>
+            <tr>
+              <td><%= new Date(draft.created_at).toLocaleString('ja-JP') %></td>
+              <td><%= draft.file_name %></td>
+              <td><%= draft.source === 'api' ? 'API' : 'アップロード' %></td>
+              <td><%= draft.start_date || '未推定' %> ～ <%= draft.end_date || '未推定' %></td>
+              <td><%= draft.status %></td>
+              <td><a href="/admin/menudraft/<%= draft.id %>" class="btn btn-sm btn-primary">開く</a></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</main>
+</body>

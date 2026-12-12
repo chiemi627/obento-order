@@ -2,6 +2,15 @@
 <body>
 <%- include('header.ejs'); %>  
 <h1>来週のお弁当メニュー</h1>
+<section class="container mb-4">
+  <h2>メニューファイル（xlsx）から下書きを作る</h2>
+  <form action="/admin/menudraft/upload" method="post" enctype="multipart/form-data">
+    <label for="menuWorkbook" class="form-label">聴覚部メニュー.xlsx</label>
+    <input id="menuWorkbook" name="file" type="file" accept=".xlsx" class="form-control" required>
+    <button type="submit" class="btn btn-primary mt-2">アップロードして下書きを作る</button>
+  </form>
+  <a href="/admin/menudrafts" class="btn btn-outline-secondary mt-2">下書き一覧を見る</a>
+</section>
 <form action="/admin/update" method="post">  
 <ul>
 <li>開始日：<input type="text" class="form-control" id="start_date" name="start_date">

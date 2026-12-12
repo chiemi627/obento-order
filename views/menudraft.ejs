@@ -1,0 +1,66 @@
+<%- include('head.ejs'); %>
+<body>
+<%- include('header.ejs'); %>
+<main class="container my-4">
+  <h1>メニュー下書きの確認</h1>
+  <p><strong>ファイル：</strong><%= draft.file_name %></p>
+  <p><strong>作成日時：</strong><%= new Date(draft.created_at).toLocaleString('ja-JP') %></p>
+  <p><strong>取込元：</strong><%= draft.source === 'api' ? 'API' : 'アップロード' %></p>
+  <p><strong>見つかった中身の種類：</strong><%= draft.content_kind %></p>
+  <p><strong>状態：</strong><%= draft.status %></p>
+  <a href="/admin/menudrafts" class="btn btn-outline-secondary mb-3">下書き一覧に戻る</a>
+
+  <% const editable = draft.status === 'draft'; %>
+  <form method="post" action="/admin/menudraft/<%= draft.id %>/save">
+    <fieldset <%= editable ? '' : 'disabled' %>>
+      <div class="row g-3 mb-3">
+        <div class="col-md-6">
+          <label for="start_date" class="form-label">開始日</label>
+          <input id="start_date" name="start_date" type="date" class="form-control" value="<%= draft.start_date || '' %>">
+        </div>
+        <div class="col-md-6">
+          <label for="end_date" class="form-label">終了日</label>
+          <input id="end_date" name="end_date" type="date" class="form-control" value="<%= draft.end_date || '' %>">
+        </div>
+      </div>
+      <label for="menu_csv" class="form-label">メニュー（お弁当名,オプション,販売曜日,価格）</label>
+      <textarea id="menu_csv" name="menu_csv" class="form-control font-monospace" rows="12"><%= draft.menu_csv %></textarea>
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        <button type="submit" class="btn btn-secondary">下書きを保存</button>
+        <button type="submit" formaction="/admin/menudraft/<%= draft.id %>/register" class="btn btn-primary"
+          onclick="return confirm('この内容でメニューを登録します。よろしいですか？')">登録</button>
+      </div>
+    </fieldset>
+  </form>
+  <% if (editable) { %>
+    <form method="post" action="/admin/menudraft/<%= draft.id %>/discard" class="mt-2"
+      onsubmit="return confirm('この下書きを破棄しますか？')">
+      <button type="submit" class="btn btn-outline-danger">破棄</button>
+    </form>
+  <% } %>
+
+  <section class="mt-4">
+    <h2>取り出した生テキスト</h2>
+    <% if (draft.raw_text) { %>
+      <pre class="border rounded bg-light p-3" style="white-space:pre-wrap; overflow-wrap:anywhere"><%= draft.raw_text %></pre>
+    <% } else { %>
+      <p class="text-muted">テキストは取り出せませんでした。</p>
+    <% } %>
+  </section>
+
+  <section class="mt-4">
+    <h2>見つかった画像</h2>
+    <% if (draft.images && draft.images.length) { %>
+      <div class="d-flex flex-column gap-3">
+        <% for (const image of draft.images) { %>
+          <a href="<%= image %>" target="_blank" rel="noopener noreferrer">
+            <img src="<%= image %>" alt="メニューファイル内の画像" class="img-fluid border rounded" style="max-height:700px; object-fit:contain; object-position:left">
+          </a>
+        <% } %>
+      </div>
+    <% } else { %>
+      <p class="text-muted">画像は見つかりませんでした。</p>
+    <% } %>
+  </section>
+</main>
+</body>
