@@ -432,6 +432,34 @@ function guessWeekDates(rawText, referenceDate = new Date(), mailDate = '') {
   const eligibleLines = rawText.split(/\r?\n/)
     .filter((line) => !/(?:お?休み|休み|休業)/.test(line))
     .map((line) => line.replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0)));
+
+  const resolveFutureDate = (month, day) => {
+    let year = referenceParts.year;
+    let date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+    if (date.getTime() < baseline) {
+      year += 1;
+      date = new Date(Date.UTC(year, month - 1, day));
+    }
+    return date;
+  };
+  const toIsoDate = (date) => date.toISOString().slice(0, 10);
+
+  for (const line of eligibleLines) {
+    const range = line.match(/(\d{1,2})\s*[\/／]\s*(\d{1,2})\s*(?:～|〜|−|-|–|—)\s*(?:(\d{1,2})\s*[\/／]\s*)?(\d{1,2})/);
+    if (!range) continue;
+    const start = resolveFutureDate(Number(range[1]), Number(range[2]));
+    if (!start) continue;
+    const endMonth = Number(range[3] || range[1]);
+    const endDay = Number(range[4]);
+    let end = new Date(Date.UTC(start.getUTCFullYear(), endMonth - 1, endDay));
+    if (end.getUTCMonth() !== endMonth - 1 || end.getUTCDate() !== endDay) continue;
+    if (end.getTime() < start.getTime()) {
+      end = new Date(Date.UTC(start.getUTCFullYear() + 1, endMonth - 1, endDay));
+    }
+    return { startDate: toIsoDate(start), endDate: toIsoDate(end) };
+  }
+
   for (const line of eligibleLines) {
     for (const match of line.matchAll(/(\d{1,2})\s*(?:月|[\/／])\s*(\d{1,2})\s*日?/g)) {
       const month = Number(match[1]);
@@ -481,6 +509,7 @@ function cleanMenuName(text) {
     .replace(/[（(]\s*[月火水木金](?:曜(?:日)?)?(?:[・,、\s]*[月火水木金](?:曜(?:日)?)?)*\s*[）)]/g, '')
     .replace(/\d{1,2}\s*[\/／]\s*\d{1,2}(?:\s*[～〜\-]\s*\d{1,2}\s*[\/／]\s*\d{1,2})?/g, '')
     .replace(/[○〇◯✓✔●◎・|]/g, ' ')
+    .replace(/[―ｰ]/g, 'ー')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -567,47 +596,91 @@ function makeFigureMenuCsv(figures) {
   const header = 'お弁当名,オプション,販売曜日（区切らない）,価格';
   const items = new Map();
   const dayOrder = '月火水木金';
-  const inlineDays = (text) => [...new Set([...text.matchAll(/[月火水木金](?:曜(?:日)?)?/g)]
-    .map((match) => match[0][0]))];
-  const addItem = (name, description, days, price) => {
+  const inlineDays = (text) => {
+    const days = [];
+    for (const match of text.matchAll(/[（(]([^）)]*)[）)]/g)) {
+      const contents = match[1].replace(/曜(?:日)?/g, '').replace(/[・、,，\s]/g, '');
+      if (/^[月火水木金]+$/.test(contents)) days.push(...contents);
+    }
+    return [...new Set(days)];
+  };
+  const addItem = (name, descriptions, days, price, daily = false) => {
     const cleanedName = cleanMenuName(name);
     if (!cleanedName || isHeaderOrNote(cleanedName)) return null;
     const key = `${cleanedName}\u0000${price}`;
-    const item = items.get(key) || { name: cleanedName, description: '', price, days: new Set() };
-    if (description) item.description = [item.description, description].filter(Boolean).join(' ');
+    const item = items.get(key) || { name: cleanedName, descriptions: [], price, days: new Set(), daily };
+    for (const description of descriptions) {
+      const normalized = description.replace(/[,，]/g, '、').replace(/\s+/g, ' ').trim();
+      if (normalized && !item.descriptions.includes(normalized)) item.descriptions.push(normalized);
+    }
     for (const day of days) item.days.add(day);
+    item.daily ||= daily;
     items.set(key, item);
     return item;
   };
+
   for (const figure of figures) {
     if (!figure.text) continue;
     const lines = figure.text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    let activeItem = null;
+    const blocks = [];
+    let block = [];
     for (const line of lines) {
-      const price = getPrice(line);
-      const days = inlineDays(line);
-      if (price) {
-        const name = cleanMenuName(line);
-        activeItem = addItem(name, '', days.length ? days : figure.weekday ? [figure.weekday] : [], price);
-      } else if (activeItem) {
-        if (days.length) {
-          for (const day of days) activeItem.days.add(day);
-        } else if (!isHeaderOrNote(line) && !/\d{1,2}\s*[\/／]\s*\d{1,2}/.test(line)) {
-          activeItem.description = [activeItem.description, cleanMenuName(line)].filter(Boolean).join(' ');
-        }
+      if (/^・/.test(line) || (!block.length && /^日替弁当/.test(line))) {
+        if (block.length) blocks.push(block);
+        block = [line];
+      } else if (block.length) {
+        block.push(line);
       }
     }
+    if (block.length) blocks.push(block);
 
-    // Some images contain one menu name with a price separated onto a later line.
-    if (!lines.some((line) => getPrice(line))) {
-      const name = lines.find((line) => !inlineDays(line).length && !isHeaderOrNote(line)) || '';
-      const price = getPrice(figure.text);
-      if (name && price) addItem(name, '', inlineDays(figure.text).length ? inlineDays(figure.text) : figure.weekday ? [figure.weekday] : [], price);
+    for (const currentBlock of blocks) {
+      const firstLine = currentBlock[0];
+      const blockText = currentBlock.join('\n');
+      const price = getPrice(blockText);
+      if (!price) continue;
+
+      if (/^日替弁当/.test(firstLine)) {
+        addItem('日替弁当', [], [...dayOrder], price, true);
+        continue;
+      }
+
+      const descriptions = [];
+      const days = new Set(inlineDays(blockText));
+      let nameText = firstLine.replace(/^・/, '');
+      const takeParentheticals = (text, isNameLine = false) => text.replace(/[（(]([^）)]*)[）)]/g, (whole, contents) => {
+        const dayGroup = contents.replace(/曜(?:日)?/g, '').replace(/[・、,，\s]/g, '');
+        if (/^[月火水木金]+$/.test(dayGroup)) return '';
+        if (/\d+(?:\.\d+)?\s*(?:g|ｇ|グラム|ml|ｍｌ|cc)/i.test(contents)) {
+          return isNameLine ? contents.replace(/\s+/g, '') : whole;
+        }
+        descriptions.push(contents.trim());
+        return '';
+      });
+      nameText = takeParentheticals(nameText, true);
+      const continuationText = currentBlock.slice(1)
+        .filter((line) => !/\d{1,2}\s*[\/／]\s*\d{1,2}/.test(line))
+        .join(' ');
+      const plainContinuation = takeParentheticals(continuationText)
+        .replace(/(?:[¥￥]\s*\d{2,4}|\d{2,4}\s*円)/g, '')
+        .trim();
+      if (plainContinuation && !/^[0-9０-９\s]+$/.test(plainContinuation)) {
+        descriptions.push(plainContinuation);
+      }
+      if (!days.size && figure.weekday) days.add(figure.weekday);
+      addItem(nameText, descriptions, [...days], price);
     }
   }
-  const rows = [...items.values()].map((item) => [
+
+  const sortedItems = [...items.values()].sort((a, b) => {
+    if (a.daily !== b.daily) return a.daily ? 1 : -1;
+    const aDay = dayOrder.split('').findIndex((day) => a.days.has(day));
+    const bDay = dayOrder.split('').findIndex((day) => b.days.has(day));
+    return aDay - bDay;
+  });
+  const rows = sortedItems.map((item) => [
     item.name,
-    item.description,
+    item.descriptions.join(' '),
     [...dayOrder].filter((day) => item.days.has(day)).join(''),
     item.price,
   ].join(','));

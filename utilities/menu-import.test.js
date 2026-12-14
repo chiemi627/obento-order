@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const JSZip = require('jszip');
-const { parseMenuWorkbook, emfTextLines, guessWeekDates } = require('./menu-import');
+const { parseMenuWorkbook, emfTextLines, guessWeekDates, makeFigureMenuCsv } = require('./menu-import');
 
 function extTextOutW(text, y = 20) {
   const textBytes = Buffer.from(text, 'utf16le');
@@ -99,7 +99,7 @@ test('uses drawing position to infer weekday and excludes phonetic runs', async 
   });
   assert.equal(parsed.contentKind, '画像（EMF文字あり）');
   assert.match(parsed.rawText, /図（火）: ・カツカレー/);
-  assert.match(parsed.menuCsv, /カツカレー\(80g\),,月水金,550/);
+  assert.match(parsed.menuCsv, /カツカレー80g,,月水金,550/);
   assert.match(parsed.menuCsv, /唐揚げ弁当,,火木,700/);
   assert.doesNotMatch(parsed.rawText, /ゲツ/);
   const debug = JSON.parse(parsed.debugInfo);
@@ -128,4 +128,69 @@ test('ignores dates on holiday lines and honors mail-date fallback', () => {
     guessWeekDates('12／14～12／18', '2026-12-14'),
     { startDate: '2026-12-14', endDate: '2026-12-18' },
   );
+  assert.deepEqual(
+    guessWeekDates('12／30～1／4', '2026-12-14'),
+    { startDate: '2026-12-30', endDate: '2027-01-04' },
+  );
+});
+
+test('builds menu rows from the real multi-line figure format', () => {
+  const menuCsv = makeFigureMenuCsv([
+    { weekday: '', text: 'エフアイ\n営業所／茨城県土浦市' },
+    { weekday: '', text: '日替弁当550円\n12／14～12／18' },
+    {
+      weekday: '火',
+      text: [
+        '・チキンカツカレー(80g)(火・木)550円',
+        '・チキンカツカレー(120g)(火・木)700円',
+        '・酢豚弁当(火・木)700円',
+        '・あんかけ焼きそば(火・木)700円',
+        '・ロコモコ丼(火・木)700円',
+        '(エビフライ、ハンバーグ、目玉焼き,',
+        '青味)',
+        '・ジャンボとんかつ弁当(220g)900円',
+        '(焼芋付)(火・木)',
+      ].join('\n'),
+    },
+    {
+      weekday: '月',
+      text: [
+        '・カツカレー(80g)(月・水・金)550円',
+        '・カツカレー(120g)(月・水・金)700円',
+        '・唐揚げ弁当(月・水・金)700円',
+        '(玉子入りタルタルソースがけ)',
+        '・和風きのこスパゲティ―(月・水・金)700円',
+        '(唐揚げ、ポテト、ブロッコリー付)',
+        '・かつ丼(80g)(月・水・金)700円',
+        '・かつ丼(120g)(月・水・金)800円',
+        '・エビチリ弁当(焼芋付)800円',
+        '(月・水・金)',
+        '※1サイズ大きめのエビに変更,',
+        '５尾入りになります。',
+      ].join('\n'),
+    },
+    ...Array.from({ length: 10 }, (_, index) => ({
+      weekday: index % 2 ? '火' : '月',
+      text: '・日替弁当のおかず名',
+    })),
+  ]);
+
+  assert.equal(menuCsv.split('\n').length - 1, 14);
+  assert.match(menuCsv, /^カツカレー80g,,月水金,550$/m);
+  assert.match(menuCsv, /^かつ丼120g,,月水金,800$/m);
+  assert.match(menuCsv, /^和風きのこスパゲティー,唐揚げ、ポテト、ブロッコリー付,月水金,700$/m);
+  assert.match(menuCsv, /^ジャンボとんかつ弁当220g,焼芋付,火木,900$/m);
+  assert.match(menuCsv, /^唐揚げ弁当,玉子入りタルタルソースがけ,月水金,700$/m);
+  assert.match(menuCsv, /^ロコモコ丼,エビフライ、ハンバーグ、目玉焼き、 青味,火木,700$/m);
+  assert.match(menuCsv, /^エビチリ弁当,焼芋付 ※1サイズ大きめのエビに変更、 ５尾入りになります。,月水金,800$/m);
+  assert.match(menuCsv, /^日替弁当,,月火水木金,550$/m);
+  assert.doesNotMatch(menuCsv, /日替弁当のおかず名|エフアイ/);
+});
+
+test('accepts a price on the next line of a menu item', () => {
+  const menuCsv = makeFigureMenuCsv([{
+    weekday: '',
+    text: '・テスト弁当(120g)(月・火)\n600円\n(副菜付き)',
+  }]);
+  assert.match(menuCsv, /^テスト弁当120g,副菜付き,月火,600$/m);
 });
