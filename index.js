@@ -11,6 +11,12 @@ const app = express();
 const { date_jpn, dbget, get_datestr, nextorderday } = require('./utilities');
 const { parseMenuWorkbook } = require('./utilities/menu-import');
 
+function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 const lineConfig = {
   channelAccessToken: process.env['LINE_CHANNEL_ACCESS_TOKEN'] || '',
   channelSecret: process.env['LINE_CHANNEL_SECRET'] || '',
@@ -76,7 +82,9 @@ const menuDraftTableReady = pool.query(`
     images JSONB,
     status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'registered', 'discarded'))
   )
-`).catch((err) => {
+`).then(() => pool.query(`
+  ALTER TABLE menu_draft ADD COLUMN IF NOT EXISTS debug_info TEXT
+`)).catch((err) => {
   console.error('menu_draft table error:', err.message);
 });
 
@@ -122,13 +130,13 @@ function checkMenuImportToken(req, res, next) {
   next();
 }
 
-async function createMenuDraft(file, source) {
+async function createMenuDraft(file, source, mailDate = '') {
   await menuDraftTableReady;
-  const parsed = await parseMenuWorkbook(file.buffer);
+  const parsed = await parseMenuWorkbook(file.buffer, { referenceDate: new Date(), mailDate });
   const result = await pool.query(
     `INSERT INTO menu_draft
-       (source, file_name, start_date, end_date, menu_csv, raw_text, content_kind, images)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       (source, file_name, start_date, end_date, menu_csv, raw_text, content_kind, images, debug_info)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING id`,
     [
       source,
@@ -139,6 +147,7 @@ async function createMenuDraft(file, source) {
       parsed.rawText || '',
       parsed.contentKind || '何もなし',
       parsed.images.length ? JSON.stringify(parsed.images) : null,
+      parsed.debugInfo || '',
     ]
   );
   return result.rows[0].id;
@@ -441,7 +450,13 @@ app.get('/admin/menudraft/:id', ensureAuthenticated, async (req, res) => {
     await menuDraftTableReady;
     const result = await pool.query('SELECT * FROM menu_draft WHERE id = $1', [req.params.id]);
     if (!result.rows.length) return res.status(404).send('下書きが見つかりません');
-    res.render('menudraft.ejs', { user: req.user, draft: result.rows[0] });
+    const draft = result.rows[0];
+    try {
+      draft.debugInfoParsed = JSON.parse(draft.debug_info || '{}');
+    } catch {
+      draft.debugInfoParsed = {};
+    }
+    res.render('menudraft.ejs', { user: req.user, draft });
   } catch (err) {
     console.error('Could not load menu draft:', err.message);
     res.status(500).send('下書きを読み込めませんでした');
@@ -523,7 +538,11 @@ app.post('/admin/menudraft/:id/discard', ensureAuthenticated, async (req, res) =
 
 app.post('/api/menu-import', checkMenuImportToken, uploadXlsx, async (req, res) => {
   try {
-    const id = await createMenuDraft(req.file, 'api');
+    const mailDate = req.body.mail_date || '';
+    if (mailDate && !isValidIsoDate(mailDate)) {
+      return res.status(400).json({ ok: false, error: 'mail_date must be YYYY-MM-DD' });
+    }
+    const id = await createMenuDraft(req.file, 'api', mailDate);
     res.json({ ok: true, id });
   } catch (err) {
     console.error('Could not create API menu draft:', err.message);

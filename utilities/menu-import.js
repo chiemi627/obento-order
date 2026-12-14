@@ -1,3 +1,4 @@
+const path = require('path');
 const CFB = require('cfb');
 const JSZip = require('jszip');
 const WordExtractor = require('word-extractor');
@@ -75,10 +76,11 @@ function extractDocumentXml(xml) {
 }
 
 function decodeSharedString(xml) {
+  const withoutPhonetics = xml.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, '');
   try {
-    return collectText(xmlParser.parse(`<root>${xml}</root>`)).trim();
+    return collectText(xmlParser.parse(`<root>${withoutPhonetics}</root>`)).trim();
   } catch {
-    return xml.replace(/<[^>]*>/g, '');
+    return withoutPhonetics.replace(/<[^>]*>/g, '');
   }
 }
 
@@ -89,7 +91,7 @@ function excelColumnIndex(cellRef) {
   return value - 1;
 }
 
-async function extractWorkbookText(zip) {
+async function extractWorkbookData(zip) {
   let sharedStrings = [];
   const stringsFile = zip.file('xl/sharedStrings.xml');
   if (stringsFile) {
@@ -102,8 +104,10 @@ async function extractWorkbookText(zip) {
     .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name))
     .sort();
   const lines = [];
+  const sheets = [];
   for (const name of sheetNames) {
-    const xml = await zip.file(name).async('string');
+    const xml = (await zip.file(name).async('string')).replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, '');
+    const cellsData = [];
     for (const rowMatch of xml.matchAll(/<row(?:\s[^>]*)?>([\s\S]*?)<\/row>/g)) {
       const rowXml = rowMatch[1];
       const cells = [];
@@ -119,13 +123,16 @@ async function extractWorkbookText(zip) {
         else if (rawValue != null) value = decodeSharedString(`<t>${rawValue}</t>`);
         const index = excelColumnIndex(ref);
         cells[index] = value;
+        const row = Number((ref.match(/\d+/) || [])[0] || 1) - 1;
+        cellsData.push({ ref, row, col: index, text: value });
       }
       if (cells.some((cell) => cell && cell.trim())) {
         lines.push(cells.map((cell) => (cell || '').trim()).join(' | ').replace(/\s*\|\s*$/, ''));
       }
     }
+    sheets.push({ name, xml, cells: cellsData });
   }
-  return lines;
+  return { lines, sheets };
 }
 
 function imageMimeType(name) {
@@ -141,14 +148,234 @@ function imageMimeType(name) {
   }[extension];
 }
 
-async function addZipImages(zip, images) {
+async function addZipImages(zip, images, source = 'xlsx') {
   for (const [name, entry] of Object.entries(zip.files)) {
     if (entry.dir || !/(?:^|\/)(?:media\/|image\d*\.)/i.test(name)) continue;
     const mime = imageMimeType(name);
     if (!mime) continue;
     const bytes = await entry.async('nodebuffer');
-    images.push(`data:${mime};base64,${bytes.toString('base64')}`);
+    images.push({
+      name,
+      source,
+      mime,
+      bytes,
+      dataUrl: `data:${mime};base64,${bytes.toString('base64')}`,
+      anchor: null,
+      weekday: '',
+    });
   }
+}
+
+function xmlAttributes(text) {
+  const attributes = {};
+  for (const match of text.matchAll(/([:\w-]+)\s*=\s*"([^"]*)"/g)) {
+    attributes[match[1]] = match[2];
+  }
+  return attributes;
+}
+
+function resolveZipTarget(sourceFile, target) {
+  if (!target) return '';
+  if (target.startsWith('/')) return path.posix.normalize(target.slice(1));
+  return path.posix.normalize(path.posix.join(path.posix.dirname(sourceFile), target));
+}
+
+function parseRelationships(xml, relsFile) {
+  const relationships = new Map();
+  for (const match of xml.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
+    const attrs = xmlAttributes(match[1]);
+    if (attrs.Id && attrs.Target && attrs.TargetMode !== 'External') {
+      relationships.set(attrs.Id, resolveZipTarget(relsFile.replace(/_rels\/([^/]+)\.rels$/, '$1'), attrs.Target));
+    }
+  }
+  return relationships;
+}
+
+function anchorCoordinate(xml, tag) {
+  const match = xml.match(new RegExp(`<(?:(?:xdr|x):)?${tag}>([\\s\\S]*?)<\\/(?:(?:xdr|x):)?${tag}>`));
+  if (!match) return null;
+  const col = Number((match[1].match(/<(?:xdr:|x:)?col>(\d+)</) || [])[1]);
+  const row = Number((match[1].match(/<(?:xdr:|x:)?row>(\d+)</) || [])[1]);
+  return Number.isFinite(col) && Number.isFinite(row) ? { col, row } : null;
+}
+
+function readAnchorObjects(drawingXml, relationships) {
+  const objects = [];
+  const anchorPattern = /<(?:xdr:)?(?:twoCellAnchor|oneCellAnchor)\b[^>]*>([\s\S]*?)<\/(?:xdr:)?(?:twoCellAnchor|oneCellAnchor)>/g;
+  for (const match of drawingXml.matchAll(anchorPattern)) {
+    const body = match[1];
+    const from = anchorCoordinate(body, 'from') || { col: 0, row: 0 };
+    const imageRel = (body.match(/<(?:a:)?blip\b[^>]*(?:r:embed|embed)="([^"]+)"/) || [])[1];
+    const oleRel = (body.match(/<(?:xdr:)?oleObj\b[^>]*r:id="([^"]+)"/) || [])[1];
+    const shape = (body.match(/<(?:xdr:)?cNvPr\b([^>]*)\/?>/) || [])[1] || '';
+    const shapeId = xmlAttributes(shape).id || '';
+    const relId = imageRel || oleRel;
+    const target = relId ? relationships.get(relId) : '';
+    if (target) objects.push({ target, col: from.col, row: from.row, kind: imageRel ? 'image' : 'ole', shapeId });
+  }
+  return objects;
+}
+
+function parseWeekdayLabels(sheets) {
+  const labels = [];
+  for (const sheet of sheets) {
+    for (const cell of sheet.cells) {
+      const text = cell.text.trim().replace(/曜(?:日)?/g, '');
+      const day = /^[月火水木金]$/.test(text) ? text : '';
+      if (day) labels.push({ ...cell, day, sheet: sheet.name });
+    }
+  }
+  return labels;
+}
+
+async function readDrawingAnchors(zip, sheets, fileNames) {
+  const positions = new Map();
+  const embeddedPositions = new Map();
+  const drawingFiles = fileNames.filter((name) => /^xl\/drawings\/drawing\d+\.xml$/i.test(name));
+  for (const drawingName of drawingFiles) {
+    const drawingRelsName = `${path.posix.dirname(drawingName)}/_rels/${path.posix.basename(drawingName)}.rels`;
+    const drawingRelsFile = zip.file(drawingRelsName);
+    if (!drawingRelsFile) continue;
+    const relsXml = await drawingRelsFile.async('string');
+    const relationships = parseRelationships(relsXml, drawingRelsName);
+    const drawingXml = await zip.file(drawingName).async('string');
+    for (const object of readAnchorObjects(drawingXml, relationships)) {
+      if (object.kind === 'image') positions.set(object.target, object);
+      else embeddedPositions.set(object.target, object);
+    }
+  }
+
+  // Some Excel files keep the OLE relationship in the worksheet XML while
+  // the object's visual anchor is represented by a drawing graphicFrame.
+  for (const sheet of sheets) {
+    const relsName = `${path.posix.dirname(sheet.name)}/_rels/${path.posix.basename(sheet.name)}.rels`;
+    const relsFile = zip.file(relsName);
+    if (!relsFile) continue;
+    const sheetRels = parseRelationships(await relsFile.async('string'), relsName);
+    const oleTags = [...sheet.xml.matchAll(/<oleObject\b([^>]*?)(?:\/>|>([\s\S]*?)<\/oleObject>)/g)];
+    const shapeToTarget = new Map();
+    for (const match of oleTags) {
+      const attrs = xmlAttributes(match[1]);
+      const target = attrs.id || attrs['r:id'] ? sheetRels.get(attrs.id || attrs['r:id']) : '';
+      if (target && attrs.shapeId) shapeToTarget.set(attrs.shapeId, target);
+      const objectAnchor = anchorCoordinate(match[2] || '', 'from');
+      if (target && objectAnchor) {
+        embeddedPositions.set(target, { target, ...objectAnchor, kind: 'ole', shapeId: attrs.shapeId || '' });
+      }
+    }
+    if (shapeToTarget.size) {
+      for (const drawingName of drawingFiles) {
+        const drawingXml = await zip.file(drawingName).async('string');
+        for (const match of drawingXml.matchAll(/<(?:xdr:)?(?:twoCellAnchor|oneCellAnchor)\b[^>]*>([\s\S]*?)<\/(?:xdr:)?(?:twoCellAnchor|oneCellAnchor)>/g)) {
+          const shape = (match[1].match(/<(?:xdr:)?cNvPr\b([^>]*)\/?>/) || [])[1] || '';
+          const shapeId = xmlAttributes(shape).id || '';
+          const target = shapeToTarget.get(shapeId);
+          if (target) {
+            const from = anchorCoordinate(match[1], 'from') || { col: 0, row: 0 };
+            embeddedPositions.set(target, { target, col: from.col, row: from.row, kind: 'ole', shapeId });
+          }
+        }
+      }
+    }
+  }
+  return { positions, embeddedPositions };
+}
+
+function weekdayForAnchor(anchor, labels) {
+  if (!anchor || !labels.length) return '';
+  const sameRow = labels.filter((label) => label.row === anchor.row);
+  if (sameRow.length) {
+    return sameRow.reduce((best, label) =>
+      Math.abs(label.col - anchor.col) < Math.abs(best.col - anchor.col) ? label : best
+    ).day;
+  }
+  const sameCol = labels.filter((label) => label.col === anchor.col);
+  if (sameCol.length) {
+    return sameCol.reduce((best, label) =>
+      Math.abs(label.row - anchor.row) < Math.abs(best.row - anchor.row) ? label : best
+    ).day;
+  }
+  return labels.reduce((best, label) => {
+    const distance = Math.abs(label.col - anchor.col) + Math.abs(label.row - anchor.row);
+    const bestDistance = Math.abs(best.col - anchor.col) + Math.abs(best.row - anchor.row);
+    return distance < bestDistance ? label : best;
+  }).day;
+}
+
+function emfTextRecords(buffer) {
+  const records = [];
+  let offset = 0;
+  while (offset + 8 <= buffer.length) {
+    const type = buffer.readUInt32LE(offset);
+    const size = buffer.readUInt32LE(offset + 4);
+    if (size < 8 || offset + size > buffer.length) break;
+    if ((type === 83 || type === 84) && size >= 76) {
+      const y = buffer.readInt32LE(offset + 40);
+      const count = buffer.readUInt32LE(offset + 44);
+      const stringOffset = buffer.readUInt32LE(offset + 48);
+      const bytesPerChar = type === 84 ? 2 : 1;
+      const start = offset + stringOffset;
+      const end = start + count * bytesPerChar;
+      if (count && count < 100000 && stringOffset >= 8 && end <= offset + size) {
+        let text = type === 84
+          ? buffer.toString('utf16le', start, end)
+          : new TextDecoder('shift_jis').decode(buffer.subarray(start, end));
+        text = text.replace(/\0/g, '').trim();
+        if (text) records.push({ y, text });
+      }
+    } else if (type === 70 && size >= 20) {
+      const commentStart = offset + 12;
+      const commentSize = Math.min(buffer.readUInt32LE(offset + 8), offset + size - commentStart);
+      const commentEnd = commentStart + commentSize;
+      if (commentSize >= 16 && buffer.readUInt32LE(commentStart) === 0x2b464d45) {
+        let plusOffset = commentStart + 12;
+        while (plusOffset + 12 <= commentEnd) {
+          const plusType = buffer.readUInt16LE(plusOffset);
+          const plusSize = buffer.readUInt32LE(plusOffset + 4);
+          if (plusSize < 12 || plusOffset + plusSize > commentEnd) break;
+          if (plusType === 0x401c && plusSize >= 36) {
+            const count = buffer.readUInt32LE(plusOffset + 20);
+            const textStart = plusOffset + 24;
+            const textEnd = textStart + count * 2;
+            if (count && count < 100000 && textEnd <= plusOffset + plusSize) {
+              const text = buffer.toString('utf16le', textStart, textEnd).replace(/\0/g, '').trim();
+              if (text) records.push({ y: null, text });
+            }
+          }
+          plusOffset += plusSize;
+        }
+      }
+    }
+    offset += size;
+  }
+  return records;
+}
+
+function emfTextLines(buffer) {
+  const records = emfTextRecords(buffer);
+  const lines = [];
+  for (const record of records) {
+    let line = record.y == null ? null : lines.find((entry) => entry.y != null && Math.abs(entry.y - record.y) <= 3);
+    if (!line) {
+      line = { y: record.y, text: '' };
+      lines.push(line);
+    }
+    line.text += record.text;
+  }
+  return lines.map((line) => line.text.trim()).filter(Boolean);
+}
+
+function emfContainsRasterOnly(buffer) {
+  if (emfTextRecords(buffer).length) return false;
+  let offset = 0;
+  while (offset + 8 <= buffer.length) {
+    const type = buffer.readUInt32LE(offset);
+    const size = buffer.readUInt32LE(offset + 4);
+    if (size < 8 || offset + size > buffer.length) break;
+    if ([76, 77, 80, 81, 114].includes(type)) return true;
+    offset += size;
+  }
+  return false;
 }
 
 function bufferLooksLikeZip(buffer) {
@@ -161,41 +388,76 @@ function packageStreamAsZip(buffer) {
   return zipOffset >= 0 ? buffer.subarray(zipOffset) : null;
 }
 
-function guessWeekDates(rawText, now = new Date()) {
-  const dates = [...rawText.matchAll(/(\d{1,2})月\s*(\d{1,2})日/g)];
-  if (!dates.length) return { startDate: '', endDate: '' };
-
-  const todayParts = new Intl.DateTimeFormat('en-CA', {
+function japanDateParts(value = new Date()) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number);
+    return { year, month, day };
+  }
+  return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Tokyo',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(now).reduce((acc, part) => {
+  }).formatToParts(value).reduce((acc, part) => {
     if (part.type !== 'literal') acc[part.type] = Number(part.value);
     return acc;
   }, {});
-  const today = Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day);
-  const candidates = dates.map((match) => {
-    const month = Number(match[1]);
-    const day = Number(match[2]);
-    let year = todayParts.year;
-    let target = Date.UTC(year, month - 1, day);
-    if (target < today) {
-      year += 1;
-      target = Date.UTC(year, month - 1, day);
-    }
-    return target;
-  }).filter((stamp) => !Number.isNaN(stamp)).sort((a, b) => a - b);
+}
 
-  if (!candidates.length) return { startDate: '', endDate: '' };
-  const date = new Date(candidates[0]);
-  const monday = new Date(date);
-  const weekday = monday.getUTCDay();
-  monday.setUTCDate(monday.getUTCDate() - ((weekday + 6) % 7));
+function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function weekDatesFromDate(date, mode = 'weekOf') {
+  const monday = new Date(Date.UTC(date.year, date.month - 1, date.day));
+  const daysFromMonday = (monday.getUTCDay() + 6) % 7;
+  const offset = mode === 'strictAfter'
+    ? (daysFromMonday === 0 ? 7 : 7 - daysFromMonday)
+    : mode === 'onOrAfter'
+      ? (daysFromMonday === 0 ? 0 : 7 - daysFromMonday)
+      : -daysFromMonday;
+  monday.setUTCDate(monday.getUTCDate() + offset);
   const friday = new Date(monday);
   friday.setUTCDate(friday.getUTCDate() + 4);
   const toIsoDate = (value) => value.toISOString().slice(0, 10);
   return { startDate: toIsoDate(monday), endDate: toIsoDate(friday) };
+}
+
+function guessWeekDates(rawText, referenceDate = new Date(), mailDate = '') {
+  const referenceParts = japanDateParts(referenceDate);
+  const baseline = Date.UTC(referenceParts.year, referenceParts.month - 1, referenceParts.day);
+  const candidateStamps = [];
+  const eligibleLines = rawText.split(/\r?\n/)
+    .filter((line) => !/(?:お?休み|休み|休業)/.test(line))
+    .map((line) => line.replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0)));
+  for (const line of eligibleLines) {
+    for (const match of line.matchAll(/(\d{1,2})\s*(?:月|[\/／])\s*(\d{1,2})\s*日?/g)) {
+      const month = Number(match[1]);
+      const day = Number(match[2]);
+      let year = referenceParts.year;
+      let date = new Date(Date.UTC(year, month - 1, day));
+      if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) continue;
+      if (date.getTime() < baseline) {
+        year += 1;
+        date = new Date(Date.UTC(year, month - 1, day));
+      }
+      candidateStamps.push(date.getTime());
+    }
+  }
+  if (candidateStamps.length) {
+    const date = new Date(candidateStamps.sort((a, b) => a - b)[0]);
+    return weekDatesFromDate({
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+    });
+  }
+  if (isValidIsoDate(mailDate)) {
+    return weekDatesFromDate(japanDateParts(mailDate), 'strictAfter');
+  }
+  return weekDatesFromDate(referenceParts, 'onOrAfter');
 }
 
 function parseWeekdays(text) {
@@ -207,13 +469,17 @@ function parseWeekdays(text) {
 }
 
 function getPrice(text) {
-  const match = text.match(/(?:[¥￥]\s*)?(\d{2,4})\s*円?/);
-  return match ? Number(match[1]) : '';
+  const normalized = text.replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
+  const match = normalized.match(/[¥￥]\s*(\d{2,4})|(\d{2,4})\s*円|(?:^|\s)(\d{2,4})(?=$|\s)/);
+  return match ? Number(match[1] || match[2] || match[3]) : '';
 }
 
 function cleanMenuName(text) {
-  return text
-    .replace(/(?:[¥￥]\s*)?\d{2,4}\s*円?/g, '')
+  const normalized = text.replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
+  return normalized
+    .replace(/(?:[¥￥]\s*\d{2,4}|\d{2,4}\s*円|(?:^|\s)\d{2,4}(?=$|\s))/g, '')
+    .replace(/[（(]\s*[月火水木金](?:曜(?:日)?)?(?:[・,、\s]*[月火水木金](?:曜(?:日)?)?)*\s*[）)]/g, '')
+    .replace(/\d{1,2}\s*[\/／]\s*\d{1,2}(?:\s*[～〜\-]\s*\d{1,2}\s*[\/／]\s*\d{1,2})?/g, '')
     .replace(/[○〇◯✓✔●◎・|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -297,17 +563,87 @@ function makeMenuCsv(text, tables) {
   return [header, ...rows].join('\n');
 }
 
-async function parseMenuWorkbook(buffer, now = new Date()) {
+function makeFigureMenuCsv(figures) {
+  const header = 'お弁当名,オプション,販売曜日（区切らない）,価格';
+  const items = new Map();
+  const dayOrder = '月火水木金';
+  const inlineDays = (text) => [...new Set([...text.matchAll(/[月火水木金](?:曜(?:日)?)?/g)]
+    .map((match) => match[0][0]))];
+  const addItem = (name, description, days, price) => {
+    const cleanedName = cleanMenuName(name);
+    if (!cleanedName || isHeaderOrNote(cleanedName)) return null;
+    const key = `${cleanedName}\u0000${price}`;
+    const item = items.get(key) || { name: cleanedName, description: '', price, days: new Set() };
+    if (description) item.description = [item.description, description].filter(Boolean).join(' ');
+    for (const day of days) item.days.add(day);
+    items.set(key, item);
+    return item;
+  };
+  for (const figure of figures) {
+    if (!figure.text) continue;
+    const lines = figure.text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    let activeItem = null;
+    for (const line of lines) {
+      const price = getPrice(line);
+      const days = inlineDays(line);
+      if (price) {
+        const name = cleanMenuName(line);
+        activeItem = addItem(name, '', days.length ? days : figure.weekday ? [figure.weekday] : [], price);
+      } else if (activeItem) {
+        if (days.length) {
+          for (const day of days) activeItem.days.add(day);
+        } else if (!isHeaderOrNote(line) && !/\d{1,2}\s*[\/／]\s*\d{1,2}/.test(line)) {
+          activeItem.description = [activeItem.description, cleanMenuName(line)].filter(Boolean).join(' ');
+        }
+      }
+    }
+
+    // Some images contain one menu name with a price separated onto a later line.
+    if (!lines.some((line) => getPrice(line))) {
+      const name = lines.find((line) => !inlineDays(line).length && !isHeaderOrNote(line)) || '';
+      const price = getPrice(figure.text);
+      if (name && price) addItem(name, '', inlineDays(figure.text).length ? inlineDays(figure.text) : figure.weekday ? [figure.weekday] : [], price);
+    }
+  }
+  const rows = [...items.values()].map((item) => [
+    item.name,
+    item.description,
+    [...dayOrder].filter((day) => item.days.has(day)).join(''),
+    item.price,
+  ].join(','));
+  return [header, ...rows].join('\n');
+}
+
+function safeEmfText(record) {
+  return {
+    file: record.name,
+    text: record.textLines.join('\n'),
+    lines: record.textLines,
+    weekday: record.weekday || '',
+    imageOnly: !record.textLines.length && record.rasterOnly,
+    hasText: record.textLines.length > 0,
+  };
+}
+
+async function parseMenuWorkbook(buffer, options = {}) {
+  if (options instanceof Date) options = { referenceDate: options };
+  const referenceDate = options.referenceDate || new Date();
+  const mailDate = options.mailDate || '';
   const zip = await JSZip.loadAsync(buffer);
   const images = [];
   const tables = [];
   const textParts = [];
+  const archiveFiles = Object.keys(zip.files).filter((name) => !zip.files[name].dir).sort();
   let foundEmbeddedKind = '';
   let hasEmbeddedText = false;
 
-  const workbookLines = await extractWorkbookText(zip);
+  const workbook = await extractWorkbookData(zip);
+  const workbookLines = workbook.lines;
   if (workbookLines.length) textParts.push(workbookLines.join('\n'));
-  await addZipImages(zip, images);
+  const labels = parseWeekdayLabels(workbook.sheets);
+  const { positions, embeddedPositions } = await readDrawingAnchors(zip, workbook.sheets, archiveFiles);
+  await addZipImages(zip, images, 'xlsx');
+  const embeddingDiagnostics = [];
 
   const embeddedFiles = Object.keys(zip.files)
     .filter((name) => /^xl\/embeddings\/[^/]+$/i.test(name))
@@ -316,6 +652,7 @@ async function parseMenuWorkbook(buffer, now = new Date()) {
     const embedded = await zip.file(name).async('nodebuffer');
     let docxBuffer = null;
     let kind = '';
+    const streams = [];
     if (/\.docx$/i.test(name) || bufferLooksLikeZip(embedded)) {
       docxBuffer = embedded;
       kind = 'docx';
@@ -323,9 +660,19 @@ async function parseMenuWorkbook(buffer, now = new Date()) {
       try {
         const ole = CFB.read(embedded, { type: 'buffer' });
         for (const entry of ole.FileIndex) {
+          streams.push({ name: entry.name, type: entry.type, size: entry.size || entry.content?.length || 0 });
           const mime = imageMimeType(entry.name || '');
           if (entry.type === 2 && mime && entry.content?.length) {
-            images.push(`data:${mime};base64,${Buffer.from(entry.content).toString('base64')}`);
+            const bytes = Buffer.from(entry.content);
+            images.push({
+              name: `${name}:${entry.name}`,
+              source: 'ole',
+              mime,
+              bytes,
+              dataUrl: `data:${mime};base64,${bytes.toString('base64')}`,
+              anchor: embeddedPositions.get(name) || null,
+              weekday: weekdayForAnchor(embeddedPositions.get(name), labels),
+            });
           }
         }
         const packageEntry = ole.FileIndex.find((entry) => /(?:^|\/)Package$/i.test(entry.name));
@@ -345,6 +692,11 @@ async function parseMenuWorkbook(buffer, now = new Date()) {
         console.warn('Could not extract embedded OLE document:', err.message);
       }
     }
+    embeddingDiagnostics.push({
+      file: name,
+      kind: kind || (streams.some((stream) => /^WordDocument$/i.test(stream.name)) ? '旧doc' : /\.bin$/i.test(name) ? 'OLE' : '不明'),
+      streams,
+    });
 
     if (docxBuffer) {
       try {
@@ -359,9 +711,21 @@ async function parseMenuWorkbook(buffer, now = new Date()) {
           }
           tables.push(...document.tables);
         }
-        await addZipImages(docx, images);
+        await addZipImages(docx, images, `embedded:${name}`);
       } catch (err) {
         console.warn('Could not extract embedded DOCX:', err.message);
+      }
+    }
+  }
+
+  for (const image of images) {
+    if (image.source === 'xlsx') image.anchor = positions.get(image.name) || null;
+    image.weekday = weekdayForAnchor(image.anchor, labels);
+    if (image.mime === 'image/emf') {
+      image.textLines = emfTextLines(image.bytes);
+      image.rasterOnly = emfContainsRasterOnly(image.bytes);
+      if (image.textLines.length) {
+        textParts.push(`図（${image.weekday || '曜日不明'}）: ${image.textLines.join('\n')}`);
       }
     }
   }
@@ -369,16 +733,30 @@ async function parseMenuWorkbook(buffer, now = new Date()) {
   const rawText = [...new Set(textParts.map((part) => part.trim()).filter(Boolean))].join('\n\n');
   const contentKind = hasEmbeddedText
     ? foundEmbeddedKind
-    : images.length ? '画像のみ' : foundEmbeddedKind || '何もなし';
-  const dates = guessWeekDates(rawText, now);
+    : images.some((image) => image.mime === 'image/emf' && image.textLines?.length)
+      ? '画像（EMF文字あり）'
+      : images.length ? '画像のみ' : foundEmbeddedKind || '何もなし';
+  const dates = guessWeekDates(rawText, referenceDate, mailDate);
+  const figures = images.filter((image) => image.mime === 'image/emf').map(safeEmfText);
+  const debugInfo = {
+    archiveFiles,
+    embeddings: embeddingDiagnostics,
+    figures,
+    weekdayLabels: labels.map(({ day, row, col, ref }) => ({ day, row, col, ref })),
+  };
+  const emfMenuCsv = makeFigureMenuCsv(figures.map((figure) => ({
+    ...figure,
+    text: figure.text,
+  })));
   return {
     rawText,
     contentKind,
-    images,
+    images: images.map((image) => image.dataUrl),
     startDate: dates.startDate,
     endDate: dates.endDate,
-    menuCsv: makeMenuCsv(rawText, tables),
+    menuCsv: emfMenuCsv.split('\n').length > 1 ? emfMenuCsv : makeMenuCsv(rawText, tables),
+    debugInfo: JSON.stringify(debugInfo),
   };
 }
 
-module.exports = { parseMenuWorkbook };
+module.exports = { parseMenuWorkbook, emfTextLines, guessWeekDates, makeFigureMenuCsv };

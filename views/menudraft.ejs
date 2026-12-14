@@ -53,14 +53,54 @@
     <% if (draft.images && draft.images.length) { %>
       <div class="d-flex flex-column gap-3">
         <% for (const image of draft.images) { %>
-          <a href="<%= image %>" target="_blank" rel="noopener noreferrer">
-            <img src="<%= image %>" alt="メニューファイル内の画像" class="img-fluid border rounded" style="max-height:700px; object-fit:contain; object-position:left">
-          </a>
+          <% if (!image.startsWith('data:image/emf')) { %>
+            <a href="<%= image %>" target="_blank" rel="noopener noreferrer">
+              <img src="<%= image %>" alt="メニューファイル内の画像" class="img-fluid border rounded" style="max-height:700px; object-fit:contain; object-position:left">
+            </a>
+          <% } %>
         <% } %>
       </div>
     <% } else { %>
       <p class="text-muted">画像は見つかりませんでした。</p>
     <% } %>
+    <% const figures = draft.debugInfoParsed?.figures || []; %>
+    <% if (figures.length) { %>
+      <h3 class="h5 mt-4">図から取り出した文字</h3>
+      <ol>
+        <% for (const figure of figures) { %>
+          <li class="mb-2">
+            <strong>図<%= figures.indexOf(figure) + 1 %>（<%= figure.weekday || '曜日不明' %>）：</strong>
+            <% if (figure.text) { %>
+              <span><%= figure.text %></span>
+            <% } else { %>
+              <span class="text-muted"><%= figure.imageOnly ? '画像だけの図形（文字なし）' : '文字を取り出せませんでした' %></span>
+            <% } %>
+          </li>
+        <% } %>
+      </ol>
+    <% } %>
   </section>
+
+  <details class="mt-4">
+    <summary>解析診断情報</summary>
+    <% const debug = draft.debugInfoParsed || {}; %>
+    <h3 class="h6 mt-3">xlsx内のファイル</h3>
+    <% if (debug.archiveFiles && debug.archiveFiles.length) { %>
+      <pre class="border rounded bg-light p-3" style="white-space:pre-wrap; overflow-wrap:anywhere"><%= debug.archiveFiles.join('\n') %></pre>
+    <% } else { %>
+      <p class="text-muted">ファイル一覧はありません。</p>
+    <% } %>
+    <h3 class="h6">埋め込みファイル</h3>
+    <% if (debug.embeddings && debug.embeddings.length) { %>
+      <% for (const embedded of debug.embeddings) { %>
+        <p class="mb-1"><strong><%= embedded.file %></strong>（<%= embedded.kind %>）</p>
+        <% if (embedded.streams && embedded.streams.length) { %>
+          <pre class="border rounded bg-light p-3" style="white-space:pre-wrap; overflow-wrap:anywhere"><%= embedded.streams.map((stream) => `${stream.name} [type=${stream.type}, ${stream.size} bytes]`).join('\n') %></pre>
+        <% } %>
+      <% } %>
+    <% } else { %>
+      <p class="text-muted">埋め込みファイルはありません。</p>
+    <% } %>
+  </details>
 </main>
 </body>
