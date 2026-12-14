@@ -1,6 +1,5 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
-const request = require('request');
 const crypto = require('crypto');
 const path = require('path');
 const multer = require('multer');
