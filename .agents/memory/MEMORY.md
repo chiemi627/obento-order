@@ -1,0 +1,1 @@
+- [LINE SDK updates](line-sdk-update-policy.md) — Keep the current LINE SDK until an upgrade is verified against the vendor-order flow.
