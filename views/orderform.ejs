@@ -1,12 +1,15 @@
 <%- include('head.ejs'); %>
-<body>
+<body class="orderform-page">
 <%- include('header.ejs'); %>
 <div class="container">
-<h2>注文フォーム</h2>
-<ul>
-  <li>平日のみ取り扱います。前日の18時30分まで注文可能です。</li>
-  <li>毎週金曜日に次週のメニューが更新されます</li>  
-</ul>
+<div class="orderform-heading">
+  <h1>お弁当を注文</h1>
+  <p>受取日とお弁当を選択してください。</p>
+  <ul class="orderform-notes">
+    <li>平日のみご注文いただけます。</li>
+    <li>受取日前日の18:30まで注文可能です。</li>
+  </ul>
+</div>
 <form action="order" method="post" id="validationForm">
 
 <div class="form-group">
@@ -29,7 +32,7 @@
           weekdays = "("+row.weekdays+")"
       }%>
       <div class="form-check menu-option">
-      <input id="menu<%- i %>" class="form-check-input" type="radio" name="menu" value="<%- row.id %>">
+      <input id="menu<%- i %>" class="form-check-input" type="radio" name="menu" value="<%- row.id %>" required>
       <label class="form-check-label" for="menu<%- i %>">
         <%- row.name %> <%- weekdays %> <%- row.price %>円
       </label>
@@ -50,7 +53,9 @@
 <label class="form-label" for="option">備考</label>
 <input type="text" class="form-control" id="option" name="option">
 <br/>
-<input class="btn btn-primary" type="submit" value="注文">
+<div class="order-submit-wrap">
+  <input class="btn btn-primary btn-lg order-submit" type="submit" value="この内容で注文する">
+</div>
 </form>
 
 <script>
