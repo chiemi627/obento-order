@@ -347,37 +347,29 @@ app.post('/order', async function(req, res) {
 app.post('/cancel-order', ensureAuthenticated, async (req, res) => {
   const client = await pool.connect();
   try {
-    const orderId = req.body.orderId;
+    const { orderId } = req.body;
+    const email = req.user?._json?.mail || req.user?._json?.userPrincipalName;
 
-    if (!orderId) {
-      return res.status(400).json({ error: '注文IDが指定されていません' });
+    if (!orderId || !email) {
+      return res.status(400).json({ error: '注文情報を確認できません' });
     }
 
-    // 注文情報を取得
-    const orderResult = await client.query(
-      'SELECT order_date FROM obento_order WHERE id = $1',
-      [orderId]
+    // Only the account that placed the order may cancel it, before 18:30 JST
+    // on the previous day. Keep the deadline check in the UPDATE to avoid races.
+    const result = await client.query(
+      `UPDATE obento_order AS o
+       SET number = 0
+       WHERE o.id = $1
+         AND o.email = $2
+         AND o.number > 0
+         AND (o.order_date::date - 1 + TIME '18:30') > (NOW() AT TIME ZONE 'Asia/Tokyo')
+       RETURNING o.id`,
+      [orderId, email]
     );
 
-    if (orderResult.rows.length === 0) {
-      return res.status(404).json({ error: '注文が見つかりません' });
+    if (!result.rows.length) {
+      return res.status(400).json({ error: '注文が見つからないか、キャンセル期限を過ぎています' });
     }
-
-    const orderDate = new Date(orderResult.rows[0].order_date);
-    const now = new Date();
-    const cancelDeadline = new Date(orderDate);
-    cancelDeadline.setDate(cancelDeadline.getDate() - 1);
-    cancelDeadline.setHours(18, 29, 0, 0);
-
-    if (now >= cancelDeadline) {
-      return res.status(400).json({ error: 'キャンセル期限を過ぎています' });
-    }
-
-    // 注文をキャンセル（数量を0に設定）
-    await client.query(
-      'UPDATE obento_order SET number = 0 WHERE id = $1',
-      [orderId]
-    );
 
     res.json({ success: true });
   } catch (err) {
@@ -390,9 +382,16 @@ app.post('/cancel-order', ensureAuthenticated, async (req, res) => {
 
 app.get('/orderlist', ensureAuthenticated, async (req, res) => {
   try {
-    const email = req.user._json.mail;
+    const email = req.user?._json?.mail || req.user?._json?.userPrincipalName;
+    if (!email) return res.status(400).send('アカウントのメールアドレスを確認できません');
     const today = get_datestr(date_jpn(new Date()));
-    const query = "select o.order_date,m.name,o.number,o.option,o.id as orderid from obento_order o join menu m on o.obento_id = m.id where o.email=$1 and o.order_date >= $2 and o.number > 0 order by order_date";
+    const query = `
+      SELECT o.order_date, m.name, o.number, o.option, o.id AS orderid,
+             (o.order_date::date - 1 + TIME '18:30') > (NOW() AT TIME ZONE 'Asia/Tokyo') AS can_cancel
+      FROM obento_order o
+      JOIN menu m ON o.obento_id = m.id
+      WHERE o.email = $1 AND o.order_date >= $2 AND o.number > 0
+      ORDER BY o.order_date`;
 
     const client = await pool.connect();
     try {

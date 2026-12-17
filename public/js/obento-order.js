@@ -16,7 +16,8 @@ async function cancelOrder(orderId) {
     if (response.ok) {
       location.reload();
     } else {
-      alert('キャンセルに失敗しました');
+      const result = await response.json().catch(() => ({}));
+      alert(result.error || 'キャンセルに失敗しました');
     }
   } catch (error) {
     console.error('Error:', error);

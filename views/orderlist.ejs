@@ -2,26 +2,24 @@
 <body>  
 <%- include('header.ejs'); %>
 <div class="container">
-  <h1>明日以降のお弁当注文状況</h1>
+  <h1>今後のお弁当注文</h1>
   <div class="description">
-    修正や取り消しはこのシステムではできませんので、渡辺（chiemi@a.tsukuba-tech.ac.jp）までご連絡ください。
+    本日以降の未キャンセル注文を表示しています。キャンセルは受取日前日の18:30まで可能です。
   </div>
   <ul>
-  <% for(row of results){ %>
+  <% if (results.length === 0) { %>
+    <li>表示できる注文はありません。</li>
+  <% } %>
+  <% for (const row of results) { %>
       <li>
         <%= row.order_date %> <%= row.name %> <%= row.number %>個
           <% if(row.option) {%>
             （<%= row.option %>）
           <% } %>
-            <% 
-              const orderDate = new Date(row.order_date);
-              const now = new Date();
-              const cancelDeadline = new Date(orderDate);
-              cancelDeadline.setDate(cancelDeadline.getDate() - 1);
-              cancelDeadline.setHours(18, 29, 0, 0);
-              if (now < cancelDeadline) { 
-            %>
-              <button onclick="cancelOrder('<%= row.orderid %>')" class="btn btn-danger btn-sm">キャンセル</button>
+            <% if (row.can_cancel) { %>
+              <button type="button" onclick="cancelOrder('<%= row.orderid %>')" class="btn btn-danger btn-sm">キャンセル</button>
+            <% } else { %>
+              <span class="text-muted">キャンセル期限を過ぎています</span>
             <% } %>
       </li>
   <% } %>
