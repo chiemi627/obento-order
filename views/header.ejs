@@ -12,24 +12,31 @@
         <li class="nav-item">
           <a class="nav-link" href="orderform">注文</a>
         </li>
-        <% if(!user) {%>
-        <li class="nav-item">
-          <a class="nav-link" href="login">ログイン</a>
-        </li>
-        <% }else{ %>
+        <% if (user) { %>
           <li class="nav-item">
-            <a class="nav-link" href="/orderlist"><%- user.displayName %>さん</a>
+            <a class="nav-link" href="/orderlist">注文履歴</a>
           </li>
           <% if(typeof admin!='undefined' && admin){ %>
             <li class="nav-item">
               <a class="nav-link" href="/admin/updatemenu">メニュー更新</a>
             </li>            
           <% } %>
+        <% } else { %>
           <li class="nav-item">
-            <a class="nav-link" href="/logout">ログアウト</a>
+            <a class="nav-link" href="login">ログイン</a>
           </li>
         <% } %>
       </ul>
+      <% if (user) { %>
+        <ul class="navbar-nav ms-auto">
+          <li class="nav-item">
+            <span class="navbar-text"><%= user.displayName %>さん</span>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="/logout">ログアウト</a>
+          </li>
+        </ul>
+      <% } %>
     </div>
   </div>
 </nav>
