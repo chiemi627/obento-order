@@ -14,5 +14,33 @@
   <li>個数：<%- result.number %>個</li>
   <li>備考：<%- result.option %></li>
 </ul>
+
+<section class="alert alert-info" aria-labelledby="paypay-payment-title">
+  <h3 id="paypay-payment-title" class="h5">お支払い方法</h3>
+  <p>PayPayアプリで「送る」からPayPay IDを検索して、お支払いください。</p>
+  <p class="mb-2">
+    お支払い金額：
+    <strong><%= Number(result.price) * Number(result.number) %>円</strong>
+  </p>
+  <p class="mb-0">
+    PayPay ID：
+    <strong id="paypay-id">ntutlunch</strong>
+    <button type="button" class="btn btn-sm btn-outline-primary ms-2" id="copy-paypay-id">
+      IDをコピー
+    </button>
+  </p>
+  <small class="d-block mt-2">送金後の確認はPayPay側で行われます。この画面では入金を自動確認しません。</small>
+</section>
 </div>
+<script>
+  document.getElementById('copy-paypay-id').addEventListener('click', async function () {
+    const paypayId = document.getElementById('paypay-id').textContent.trim();
+    try {
+      await navigator.clipboard.writeText(paypayId);
+      this.textContent = 'コピーしました';
+    } catch (error) {
+      this.textContent = paypayId;
+    }
+  });
+</script>
 </body>
