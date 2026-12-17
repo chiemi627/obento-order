@@ -2,10 +2,16 @@
 <body>
 <%- include('header.ejs'); %>
 <div class="container">
-  <h2><% 
-    let menuDates = results.find(r => r.start_day && r.end_day);
-    if(menuDates) { 
-  %><%- menuDates.start_day %>〜<%- menuDates.end_day %>の<% } %>メニュー</h2>
+  <%
+    const menuDates = results.find(r => r.start_day && r.end_day);
+  %>
+  <h2 class="menu-title">
+    <% if (menuDates) { %>
+      <span class="menu-period"><%= menuDates.start_day %>〜<%= menuDates.end_day %></span><span class="menu-title-label">のメニュー</span>
+    <% } else { %>
+      メニュー
+    <% } %>
+  </h2>
 <dl class="menu">
   <% for(row of results){ %>
     <%

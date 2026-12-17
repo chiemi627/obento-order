@@ -1,47 +1,177 @@
-.container {
-  margin: 30px;
-  witdh: 80vw;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-dl.menu{
-  width:100%;
+body {
+  overflow-x: hidden;
+}
+
+.container {
+  width: calc(100% - 2rem);
+  max-width: 72rem;
+  margin: 1.5rem auto;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+dl.menu {
+  width: 100%;
+  margin-bottom: 1.5rem;
   font-size: 1rem;
-  }
+}
 
-dl.menu div{
+dl.menu div {
   position: relative;
-  display: flex;
-  justify-content: space-between;
-  margin: 5px 0;
-  padding: 5px 0;
-  }
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem;
+  margin: 0.3rem 0;
+  padding: 0.45rem 0;
+}
 
-dl.menu div::after{
+dl.menu div::after {
   content: "";
-  display: block;
   position: absolute;
-  top: 50%;
+  top: 1.15rem;
   z-index: 1;
   width: 100%;
-  border-bottom: dotted 1px #000;
-  }
+  border-bottom: 1px dotted #777;
+  pointer-events: none;
+}
 
-dl.menu dt{
-  margin:0;
-  padding: 0 5px 0 0;
-  background-color: #ffffff;
+dl.menu dt {
+  min-width: 0;
+  margin: 0;
+  padding: 0 0.35rem 0 0;
+  background-color: #fff;
   z-index: 2;
   text-align: left;
-  }
-dl.menu dd{
-  margin:0;
-  padding: 0 0 0 5px;
-  background-color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+dl.menu dd {
+  margin: 0;
+  padding: 0 0 0 0.35rem;
+  background-color: #fff;
   z-index: 2;
   text-align: right;
-  }
+  white-space: nowrap;
+}
 
 .description {
-  margin:2em;
-  width:60vw;
+  width: auto;
+  max-width: 48rem;
+  margin: 1rem 0;
+}
+
+.menu-title {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.35em;
+}
+
+.form-group {
+  margin-bottom: 1rem;
+}
+
+.form-group > label,
+.form-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+
+.menu-option {
+  min-height: 44px;
+  margin: 0.4rem 0;
+  padding: 0.65rem 0.75rem 0.65rem 2rem;
+  border: 1px solid #d8dee4;
+  border-radius: 0.5rem;
+}
+
+.menu-option .form-check-input {
+  margin-top: 0.25rem;
+}
+
+.menu-option .form-check-label {
+  display: block;
+  line-height: 1.45;
+}
+
+.order-list-item {
+  padding: 0.85rem 0;
+  border-bottom: 1px solid #dee2e6;
+}
+
+.order-list-details {
+  margin-bottom: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.order-summary {
+  padding-left: 1.25rem;
+}
+
+@media (max-width: 575.98px) {
+  .container {
+    width: calc(100% - 1.5rem);
+    margin: 1rem auto;
+  }
+
+  h1,
+  h2 {
+    font-size: 1.3rem;
+    line-height: 1.35;
+  }
+
+  .menu-title {
+    display: block;
+  }
+
+  .menu-period,
+  .menu-title-label {
+    display: block;
+  }
+
+  dl.menu {
+    font-size: 0.95rem;
+  }
+
+  dl.menu div {
+    gap: 0.35rem;
+    padding: 0.55rem 0;
+  }
+
+  dl.menu div::after {
+    display: none;
+    content: none;
+  }
+
+  .navbar-brand {
+    font-size: 1rem;
+    margin-right: 0.25rem;
+  }
+
+  .navbar-toggler {
+    padding: 0.3rem 0.55rem;
+  }
+
+  .navbar-collapse .navbar-nav.ms-auto {
+    margin-left: 0 !important;
+    align-items: flex-start;
+  }
+
+  .form-control,
+  .form-select,
+  input[type="submit"],
+  button {
+    min-height: 44px;
+  }
+
+  .order-list-item .btn {
+    width: 100%;
+  }
 }

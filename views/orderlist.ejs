@@ -6,16 +6,18 @@
   <div class="description">
     本日以降の未キャンセル注文を表示しています。キャンセルは受取日前日の18:30まで可能です。
   </div>
-  <ul>
+  <ul class="list-unstyled">
   <% if (results.length === 0) { %>
     <li>表示できる注文はありません。</li>
   <% } %>
   <% for (const row of results) { %>
-      <li>
+      <li class="order-list-item">
+        <div class="order-list-details">
         <%= row.order_date %> <%= row.name %> <%= row.number %>個
           <% if(row.option) {%>
             （<%= row.option %>）
           <% } %>
+        </div>
             <% if (row.can_cancel) { %>
               <button type="button" onclick="cancelOrder('<%= row.orderid %>')" class="btn btn-danger btn-sm">キャンセル</button>
             <% } else { %>
